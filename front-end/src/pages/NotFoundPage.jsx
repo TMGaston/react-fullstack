@@ -1,0 +1,9 @@
+export default function NotFoundPage(){
+    return(
+        <>
+        <h1>Oops! 404</h1>
+        <h2>Page not found</h2>
+        <p>Sorry, but the page you were trying to view does not exist, or the link you followed is broken.</p>
+        </>
+    )
+}
