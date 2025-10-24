@@ -1,0 +1,7 @@
+runtime: nodejs22
+
+includes:
+  - prod-env.yaml
+
+automatic_scaling:
+  max_instances: 10

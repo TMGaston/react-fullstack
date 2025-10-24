@@ -1,6 +1,25 @@
 import express from 'express';  
 import { MongoClient, ReturnDocument, ServerApiVersion } from 'mongodb';
 import admin from 'firebase-admin';
+import fs from 'fs';
+import path from 'path';
+
+import { fileURLToPath } from 'url';
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const credentials = JSON.parse(
+    fs.readFileSync('./credentials.json')
+)
+
+//var admin = require("firebase-admin");
+
+//var serviceAccount = require("path/to/serviceAccountKey.json");
+
+admin.initializeApp({
+  credential: admin.credential.cert(credentials)
+});
+
 
 const articleInfo = [
     {name: 'the-future-of-remote-work', upvotes: 0, comments: []},
@@ -23,7 +42,9 @@ app.use((req, res, next) => {
 let db;
 async function connectToDB(){   
     try {
-        const uri = 'mongodb://127.0.0.1:27017';
+        const uri = !process.env.MONGODB_USERNAME
+            ? 'mongodb://127.0.0.1:27017'
+            : `mongodb+srv://${process.env.MONGODB_USERNAME}:${process.env.MONGODB_PASSWORD}@cluster0.xhoyny8.mongodb.net/?retryWrites=true&w=majority&appName=Cluster0`;
 
         const client = new MongoClient(uri, {
             serverApi: {
@@ -40,6 +61,12 @@ async function connectToDB(){
         db = null;
     }
 }
+
+app.use(express.static(path.join(__dirname, '../dist'))); 
+
+app.get(/^(?!\/api).+/, (req, res) => {
+    res.sendFile(path.join(__dirname, '../dist/index.html'));
+})
 
 app.get('/api/articles/:name', async(req, res) =>{
     const {name} = req.params;
@@ -79,35 +106,54 @@ app.get('/api/articles/:name', async(req, res) =>{
 //    res.send('Hello, ' + req.body.name + ' from a POST request endpoint!');
 //})
 
+app.use(async function (req, res, next) {
+    const { authtoken } = req.headers;
+
+    if (authtoken) {
+        const user = await admin.auth().verifyIdToken(authtoken)
+        req.user = user
+        next()
+    } else {
+        res.sendStatus(400)
+    }
+
+})
+
 app.post('/api/articles/:name/upvote', async (req, res) =>{
     const {name} = req.params;
+    const {uid} = req.user
 
-    if (db) {
-        try {
-            const updatedArticle = await db.collection('articles').findOneAndUpdate({name}, {
-                $inc: {upvotes: 1}
-            }, {
-                returnDocument: 'after'
-            });
+    const article = await db.collection('articles').findOne({name})
 
-            if (updatedArticle) {
-                res.json(updatedArticle);
-                return;
-            }
-        } catch (error) {
-            console.log('Database error:', error);
-        }
-    }
-    
-    // Fallback to in-memory data
-    const article = articleInfo.find(a => a.name === name);
-    if (article) {
-        article.upvotes += 1;
-        res.json(article);
+    const upvoteIds = article.upvoteIds || []
+    const canUpvote = uid && !upvoteIds.includes(uid)
+
+    if (canUpvote){
+        const updatedArticle = await db.collection('articles').findOneAndUpdate({name}, {
+            $inc: {upvotes: 1},
+            $push: {upvoteIds: uid},
+        }, {
+            returnDocument: 'after'
+        });
+
+        res.json(updatedArticle);
+
     } else {
-        res.status(404).json({ error: 'Article not found' });
+        res.sendStatus(403)
     }
+
 })
+
+
+//     // Fallback to in-memory data
+//     const article = articleInfo.find(a => a.name === name);
+//     if (article) {
+//         article.upvotes += 1;
+//         res.json(article);
+//     } else {
+//         res.status(404).json({ error: 'Article not found' });
+//     }
+// })
 
 app.post('/api/articles/:name/comments', async (req, res) =>{
     const {name} = req.params;
@@ -117,40 +163,21 @@ app.post('/api/articles/:name/comments', async (req, res) =>{
     console.log('Received comment request for:', name);
     console.log('Comment data:', newComment);
 
-    if (db) {
-        try {
-            const updatedArticle = await db.collection('articles').findOneAndUpdate({name}, {
-                $push: {comments: newComment}
-            }, {
-                returnDocument: 'after'
-            });
-
-            if (updatedArticle) {
-                res.json(updatedArticle);
-                return;
-            }
-        } catch (error) {
-            console.log('Database error:', error);
-        }
-    }
-    
-    // Fallback to in-memory data
-    const article = articleInfo.find(a => a.name === name);
-    if (article) {
-        article.comments.push(newComment);
-        console.log('Comment added to in-memory data. Total comments:', article.comments.length);
-        res.json(article);
-    } else {
-        console.log('Article not found:', name);
-        res.status(404).json({ error: 'Article not found' });
-    }
+    const updatedArticle = await db.collection('articles').findOneAndUpdate({name}, {
+        $push: {comments: newComment}
+    }, {
+        returnDocument: 'after',
+     });
+     res.json(updatedArticle)
 })
+    
+const PORT = process.env.PORT || 8000;
 
 async function start(){
     await connectToDB();
     // Port listener
-    app.listen(8000, function(){
-        console.log('Server is running and listening on port 8000 !');
+    app.listen(PORT, function(){
+        console.log('Server is running and listening on port ' + PORT + ' !');
 });
   
 }
